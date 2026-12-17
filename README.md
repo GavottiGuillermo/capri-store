@@ -8,7 +8,7 @@ Este proyecto contiene una página web de comercio electrónico creada con Boots
 - ✅ Integración real con Mercado Pago
 - ✅ Cálculo de envío con Andreani API
 - ✅ **Sistema de contacto directo por WhatsApp, Instagram y Email**
-- ✅ **Notificaciones automáticas de compras por WhatsApp Business**
+- ✅ **Notificaciones automáticas de compras por correo con Resend**
 - ✅ Animaciones y transiciones suaves
 - ✅ Diseño responsive
 - ✅ Backend Express con PostgreSQL
@@ -25,7 +25,7 @@ cp .env.example .env
 ### 2. Configurar información de contacto
 ```env
 # Información de contacto directo
-ADMIN_WHATSAPP=5493415123456
+CONSULTAS_WHATSAPP=5493415123456
 ADMIN_INSTAGRAM=capri_store_oficial
 ADMIN_EMAIL=contacto@capristore.com.ar
 ```
@@ -39,20 +39,20 @@ MERCADOPAGO_ACCESS_TOKEN_TEST=TEST-tu_access_token_de_test
 MERCADOPAGO_ACCESS_TOKEN=tu_access_token_de_produccion
 ```
 
-### 4. Configurar WhatsApp Cloud API (opcional)
-```env
-# Activa el nuevo flujo oficial solo cuando tengas las credenciales de Meta
-USE_WHATSAPP_API=false
-WHATSAPP_API_PHONE_NUMBER_ID=tu_phone_number_id_de_meta
-WHATSAPP_API_TOKEN=tu_token_permanente
-# Nombre y idioma de la plantilla aprobada
-WHATSAPP_API_TEMPLATE_NAME=order_management_1
-WHATSAPP_API_TEMPLATE_LANGUAGE=es
-```
-- `USE_WHATSAPP_API=false` mantiene el flujo actual con whatsapp-web.js.
-- Cuando lo cambies a `true` y completes las credenciales, las confirmaciones se enviarán usando la API oficial y solo al cliente.
-- Puedes ajustar `WHATSAPP_API_VERSION`, `WHATSAPP_API_BASE_URL` o `WHATSAPP_API_TIMEOUT_MS` si Meta lo requiere.
-- Si `WHATSAPP_API_TEMPLATE_NAME` está configurada, se enviará la plantilla con los datos del pedido.
+### 4. Configurar las notificaciones de compra
+
+1. Verificá el dominio remitente en [Resend](https://resend.com/docs/dashboard/domains/introduction) y creá una clave con permiso de envío.
+2. Configurá estas variables en el entorno del backend. En Render se cargan en **Environment**.
+
+~~~env
+RESEND_API_KEY=
+RESEND_FROM_EMAIL="Capri Store <pedidos@tu-dominio-verificado.com>"
+ADMIN_EMAIL=contacto@tu-dominio.com
+~~~
+
+Capri envía la confirmación al correo que el cliente ingresó en el checkout, después de registrar el pedido. Si hay un pago aprobado con artículos sin stock, envía un aviso a ADMIN_EMAIL, que también recibe las respuestas a los correos. Los errores transitorios se reintentan una vez y los fallos se registran en los logs del backend.
+
+CONSULTAS_WHATSAPP controla el enlace público de WhatsApp. Puede quedar vacío si se retira ese canal de contacto, siempre que ADMIN_INSTAGRAM siga configurado.
 
 ## Instalación y Ejecución
 
@@ -87,30 +87,6 @@ WHATSAPP_API_TEMPLATE_LANGUAGE=es
 3. **Contacto por Email** - Enlace que abre el cliente de email con datos prellenados
 4. **Interfaz responsive** con botones claros y accesibles
 
-### Sistema de notificaciones WhatsApp Business:
-1. **Configuración automática** - QR code para conectar dispositivo
-2. **Notificaciones de compras** - Envío automático cuando se realiza una compra
-3. **Información detallada** - Datos del cliente, productos y totales
-4. **Conexión robusta** - Manejo automático de reconexiones
-
-#### Modos de envío disponibles
-- **Cliente web (por defecto)**: usa `whatsapp-web.js`, envía la notificación al admin y al cliente como hasta ahora.
-- **WhatsApp Cloud API**: al activar `USE_WHATSAPP_API`, la confirmación sale directamente desde el número oficial configurado en Meta y solo hacia el cliente, dejando el registro en ese chat.
-
-#### Plantillas para WhatsApp Cloud API
-Si `WHATSAPP_API_TEMPLATE_NAME` esta configurada, el backend envia la plantilla con las variables en este orden:
-1. Nombre del cliente
-2. Numero de pedido
-3. Fecha y hora
-4. Total
-5. Listado de productos (una linea por producto)
-
-### Primera configuración de WhatsApp Business:
-1. Ejecutar `npm start` para iniciar el servidor
-2. Escanear el código QR que aparece en consola con WhatsApp Web
-3. El sistema quedará conectado automáticamente
-4. Las notificaciones se enviarán al número configurado en `ADMIN_WHATSAPP`
-
 ## Integración de Mercado Pago
 
 ### Para testing:
@@ -144,8 +120,7 @@ Si `WHATSAPP_API_TEMPLATE_NAME` esta configurada, el backend envia la plantilla 
 │   ├── scripts.js         # JavaScript del frontend
 │   ├── events.js          # Manejo de eventos y contacto
 │   ├── server.js          # Servidor Express (backend)
-│   ├── whatsapp-service.js # Servicio de WhatsApp Business
-│   ├── whatsapp-api-service.js # Cliente híbrido para WhatsApp Cloud API
+│   ├── services/email.js  # Notificaciones de compra con Resend
 │   └── andreani-api.js    # Integración con Andreani
 └── assets/
     └── img/               # Imágenes del sitio
@@ -155,12 +130,12 @@ Si `WHATSAPP_API_TEMPLATE_NAME` esta configurada, el backend envia la plantilla 
 - **Frontend**: HTML5, CSS3, JavaScript, Bootstrap 4.5
 - **Backend**: Node.js, Express
 - **Base de datos**: PostgreSQL
-- **Notificaciones**: WhatsApp Business API (whatsapp-web.js)
+- **Notificaciones**: Resend
 - **Pagos**: Mercado Pago SDK v2.7.0
 - **Envíos**: Andreani API
 
 ## Deploy en producción
-- El proyecto está configurado para deploy automático en Render
+- El despliegue del backend en Render es manual
 - Las variables de entorno se configuran en el panel de Render
 - URLs de producción: https://www.capristorezte.com.ar
 
@@ -170,7 +145,7 @@ Si `WHATSAPP_API_TEMPLATE_NAME` esta configurada, el backend envia la plantilla 
 3. **Cálculo de envío**: Integración con Andreani API
 4. **Pago real**: Integración completa con Mercado Pago
 5. **Contacto directo**: Enlaces a WhatsApp, Instagram y Email
-6. **Notificaciones WhatsApp**: Confirmaciones automáticas de compras
+6. **Notificaciones por correo**: Confirmaciones automáticas de compras
 7. **Responsive**: Funciona en todos los dispositivos
 8. **Animaciones**: Transiciones suaves y efectos visuales
 

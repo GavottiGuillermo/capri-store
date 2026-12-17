@@ -20,7 +20,7 @@ services:
     healthCheckTimeout: 30
     healthCheckGracePeriod: 180  # 3 minutos para inicializar
     healthCheckInterval: 300  # ⏰ Cada 5 minutos (suficiente para mantener activo)
-    startTimeout: 300  # ✅ Más tiempo para inicializar WhatsApp
+    startTimeout: 300
     # Deploy sin zero-downtime para evitar instancias simultáneas
     zeroDowntimeDeployment: false
     envVars:
@@ -29,8 +29,9 @@ services:
       # Variable para identificar despliegue en Render
       - key: RENDER
         value: true
-      # Variables para Puppeteer/Chrome en Render
-      - key: PUPPETEER_SKIP_CHROMIUM_DOWNLOAD
-        value: true
-      - key: PUPPETEER_EXECUTABLE_PATH
-        value: /usr/bin/google-chrome-stable
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false

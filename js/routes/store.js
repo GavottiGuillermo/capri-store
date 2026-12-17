@@ -3,15 +3,15 @@ const path = require('path');
 
 const db = require('../db');
 const mpService = require('../services/mercadopago');
-const whatsappBusiness = require('../services/whatsapp');
-const whatsappApiService = require('../whatsapp-api-service');
+const email = require('../services/email');
+const { normalizePhoneNumber } = require('../services/telefono');
 // `variantes_` con guion bajo para no chocar con las variables locales `variantes` de las rutas.
 const variantes_ = require('../services/variantes');
 
 const router = express.Router();
 
 const PORT = process.env.PORT || 3000;
-const BUSINESS_NAME = whatsappBusiness.BUSINESS_NAME;
+const BUSINESS_NAME = email.BUSINESS_NAME;
 
 // Almacén en memoria para notificaciones de webhook ya procesados
 const webhookNotifications = new Map();
@@ -46,16 +46,15 @@ router.get('/test', (req, res) => {
 
 // === ENDPOINT DE SALUD ===
 router.get('/health', async (req, res) => {
-  const apiStatus = whatsappApiService.getWhatsAppApiStatus();
+  const apiStatus = email.getEmailStatus();
 
   res.json({
     status: 'OK',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
-    whatsapp_api: apiStatus.configured ? 'configured' : 'not_configured',
+    email_notifications: apiStatus.configured ? 'configured' : 'not_configured',
     business_name: BUSINESS_NAME,
     env_vars: {
-      admin_whatsapp: !!process.env.ADMIN_WHATSAPP,
       admin_instagram: !!process.env.ADMIN_INSTAGRAM,
       mercadopago_token: !!process.env.MERCADOPAGO_ACCESS_TOKEN,
       render_instance_id: process.env.RENDER_INSTANCE_ID || 'local'
@@ -65,201 +64,18 @@ router.get('/health', async (req, res) => {
       single_instance: true,
 
     },
-    keep_alive_info: {
-      no_db_queries: true,
-      auto_reconnect: 'Deshabilitado desde keep-alive para ahorrar recursos Neon',
-      reconnect_trigger: 'WhatsApp se reconecta automáticamente en nuevas ventas'
-    }
+    keep_alive_info: { no_db_queries: true }
   });
 });
 
 // === ENDPOINT DE SALUD SILENCIOSO (para keep-alive) ===
 router.get('/ping', async (req, res) => {
-  const apiStatus = whatsappApiService.getWhatsAppApiStatus();
+  const apiStatus = email.getEmailStatus();
   res.json({
     status: 'OK',
     timestamp: new Date().toISOString(),
     uptime: Math.floor(process.uptime()),
-    whatsapp_api_ready: apiStatus.configured
-  });
-});
-
-// ===============================
-// ENDPOINT PARA KEEP-ALIVE CON MENSAJE WHATSAPP
-// ===============================
-router.get('/whatsapp-keep-alive', async (req, res) => {
-  const timestamp = new Date().toISOString();
-  console.log(`[${timestamp}] 💚 Keep-Alive ejecutándose (solo API)...`);
-
-  try {
-    // Verificar estado de WhatsApp API
-    const apiStatus = whatsappApiService.getWhatsAppApiStatus();
-    console.log(`[${timestamp}] 📊 Estado WhatsApp API:`, apiStatus);
-
-    // Procesar notificaciones pendientes
-    let pendientesProcessed = false;
-    if (apiStatus.configured) {
-      console.log(`[${timestamp}] 📦 Procesando notificaciones pendientes...`);
-      try {
-        await whatsappBusiness.procesarNotificacionesPendientes();
-        pendientesProcessed = true;
-        console.log(`[${timestamp}] ✅ Notificaciones pendientes procesadas`);
-      } catch (pendientesErr) {
-        console.error(`[${timestamp}] ❌ Error procesando pendientes:`, pendientesErr.message);
-      }
-    } else {
-      console.log(`[${timestamp}] ⏭️ Saltando procesamiento de pendientes (API no configurada)`);
-    }
-
-    // Garbage collection
-    if (global.gc) {
-      console.log(`[${timestamp}] 🧹 Ejecutando garbage collection...`);
-      global.gc();
-    }
-
-    res.json({
-      success: true,
-      timestamp,
-      whatsapp_api: apiStatus.configured ? 'configured' : 'not_configured',
-      api_status: apiStatus,
-      pendientes_processed: pendientesProcessed,
-      gc_available: Boolean(global.gc)
-    });
-  } catch (error) {
-    console.error(`[${timestamp}] ❌ Error en keep-alive:`, error.message);
-    res.status(500).json({
-      success: false,
-      error: error.message,
-      timestamp
-    });
-  }
-});
-
-// === ESTADO WHATSAPP ===
-router.get('/whatsapp-status', async (req, res) => {
-  const apiStatus = whatsappApiService.getWhatsAppApiStatus();
-  res.json({
-    mode: 'api_only',
-    whatsapp_api: apiStatus,
-    timestamp: new Date().toISOString()
-  });
-});
-
-// === PRUEBA DE PLANTILLA WHATSAPP CLOUD API ===
-router.post('/whatsapp-test-template', async (req, res) => {
-  const timestamp = new Date().toISOString();
-
-  try {
-    const whatsappApiStatus = whatsappApiService.getWhatsAppApiStatus();
-    const useCloudApi = whatsappApiService.shouldUseWhatsAppApi();
-    const templateName = process.env.WHATSAPP_API_TEMPLATE_NAME;
-    const templateLanguage = process.env.WHATSAPP_API_TEMPLATE_LANGUAGE || 'es';
-
-    if (!useCloudApi) {
-      return res.status(400).json({
-        success: false,
-        error: 'WhatsApp Cloud API no habilitada o mal configurada',
-        status: whatsappApiStatus
-      });
-    }
-
-    if (!templateName) {
-      return res.status(400).json({
-        success: false,
-        error: 'Falta WHATSAPP_API_TEMPLATE_NAME en variables de entorno'
-      });
-    }
-
-    const toRaw = req.body?.to || req.body?.telefono || req.body?.numero || process.env.ADMIN_WHATSAPP;
-    const to = whatsappBusiness.normalizePhoneNumber(String(toRaw || '').trim());
-    if (!to) {
-      return res.status(400).json({
-        success: false,
-        error: 'Número destino inválido. Envía { "to": "549..." } o configura ADMIN_WHATSAPP'
-      });
-    }
-
-    const requestParameters = Array.isArray(req.body?.parameters) ? req.body.parameters : null;
-
-    const nombreRaw = requestParameters?.[0] ?? req.body?.nombre ?? 'Guillermo';
-    const pedidoRaw = requestParameters?.[1] ?? req.body?.pedido ?? '07';
-    const fechaRaw = requestParameters?.[2] ?? req.body?.fecha ?? new Date().toLocaleString('es-AR', {
-      timeZone: 'America/Argentina/Buenos_Aires',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-    const totalRaw = requestParameters?.[3] ?? req.body?.total ?? '$69.000';
-    const productosRaw = requestParameters?.[4] ?? req.body?.productos ??
-      '* Spicy\n* Vestido valen\n* Musculosa escote V\n* Mini short flecos'
-
-    const nombre = whatsappBusiness.sanitizeTemplateText(nombreRaw, 'Guillermo');
-    const pedido = whatsappBusiness.sanitizeTemplateText(pedidoRaw, '07');
-    const fecha = whatsappBusiness.sanitizeTemplateText(fechaRaw);
-    const total = whatsappBusiness.formatTemplateTotal(totalRaw, '$69.000');
-    const productos = whatsappBusiness.normalizeProductsForTemplate(productosRaw, 'Spicy, Vestido valen, Musculosa escote V, Mini short flecos');
-
-    const parametros = [nombre, pedido, fecha, total, productos];
-
-    console.log(`[${timestamp}] 🧪 Enviando plantilla de prueba vía Cloud API a ${to}`);
-    console.log(`[${timestamp}] 🧪 Plantilla: ${templateName} (${templateLanguage})`);
-
-    const resultado = await whatsappApiService.sendWhatsAppApiTemplateMessage(
-      to,
-      templateName,
-      templateLanguage,
-      parametros,
-      { test: true }
-    );
-
-    // Log detallado de error si falla
-    if (!resultado.success) {
-      console.error(`[${timestamp}] ❌ WhatsApp Cloud API error detail:`, JSON.stringify(resultado, null, 2));
-    }
-
-    let pedidoUpdate = null;
-    const paymentIdToUpdate = req.body?.paymentId || req.body?.payment_id || req.body?.mp_payment_id || req.body?.id_pago;
-    if (resultado.success && paymentIdToUpdate) {
-      await whatsappBusiness.actualizarEstadoWhatsApp(paymentIdToUpdate, true);
-      pedidoUpdate = {
-        payment_id: db.normalizePaymentId(paymentIdToUpdate),
-        whatsapp_notificado: 'True'
-      };
-    }
-
-    return res.status(resultado.success ? 200 : 500).json({
-      success: resultado.success,
-      template_name: templateName,
-      template_language: templateLanguage,
-      to,
-      parametros,
-      resultado,
-      pedido_update: pedidoUpdate,
-      error_detail: resultado.details || resultado.error || null
-    });
-  } catch (error) {
-    console.error(`[${timestamp}] ❌ Error en /whatsapp-test-template: ${error.message}`);
-    return res.status(500).json({
-      success: false,
-      error: error.message
-    });
-  }
-});
-
-// === ENDPOINT DEPRECADO - YA NO SE USA QR ===
-router.get('/whatsapp-regenerar-qr', async (req, res) => {
-  res.status(410).json({
-    success: false,
-    error: 'Endpoint deprecado',
-    message: 'Este sistema ahora usa WhatsApp Cloud API exclusivamente. No se requiere conexión QR.',
-    api_status: whatsappApiService.getWhatsAppApiStatus(),
-    instructions: [
-      '☁️ Este sistema ahora usa WhatsApp Cloud API',
-      '📊 Verifica /whatsapp-status para ver el estado de la API',
-      '⚙️ Configura las variables: WHATSAPP_API_PHONE_NUMBER_ID, WHATSAPP_API_TOKEN, USE_WHATSAPP_API=true'
-    ]
+    email_notifications_ready: apiStatus.configured
   });
 });
 
@@ -275,12 +91,6 @@ router.get('/memory-status', (req, res) => {
     // Render free tier tiene 512MB de límite
     const renderLimit = 512;
     const usagePercent = Math.round((mbRss / renderLimit) * 100);
-
-    // Auto-limpieza si el uso está muy alto
-    if (usagePercent >= 85 && whatsappService && whatsappService.limpiarMemoriaProactiva) {
-      console.log(`🚨 Uso de memoria alto (${usagePercent}%) - Activando limpieza automática`);
-      whatsappService.limpiarMemoriaProactiva();
-    }
 
     const status = {
       memory_usage: {
@@ -320,40 +130,7 @@ router.get('/memory-status', (req, res) => {
 
 // === LIMPIEZA MANUAL DE MEMORIA ===
 router.post('/cleanup-memory', (req, res) => {
-  try {
-    console.log('🧹 Limpieza manual de memoria solicitada desde:', req.ip);
-
-    if (whatsappService && whatsappService.limpiarMemoriaProactiva) {
-      whatsappService.limpiarMemoriaProactiva();
-
-      // Esperar un momento y obtener nueva información de memoria
-      setTimeout(() => {
-        const memUsage = process.memoryUsage();
-        const mbRss = Math.round(memUsage.rss / 1024 / 1024);
-        const usagePercent = Math.round((mbRss / 512) * 100);
-
-        res.json({
-          success: true,
-          message: 'Limpieza de memoria ejecutada',
-          memory_after_cleanup: {
-            rss_mb: mbRss,
-            usage_percent: usagePercent
-          },
-          timestamp: new Date().toISOString()
-        });
-      }, 1000);
-    } else {
-      res.status(503).json({
-        success: false,
-        error: 'Servicio de limpieza no disponible'
-      });
-    }
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message
-    });
-  }
+  res.status(503).json({ success: false, error: 'Servicio de limpieza no disponible' });
 });
 
 // === DEBUG INFO ===
@@ -370,11 +147,10 @@ router.get('/debug', (req, res) => {
       rss: Math.round(process.memoryUsage().rss / 1024 / 1024) + 'MB'
     },
     services: {
-      whatsapp_api: whatsappApiService.getWhatsAppApiStatus().configured ? 'configured' : 'not_configured',
+      email_notifications: email.getEmailStatus().configured ? 'configured' : 'not_configured',
       mercadopago_configured: !!process.env.MERCADOPAGO_ACCESS_TOKEN
     },
     env_status: {
-      admin_whatsapp: !!process.env.ADMIN_WHATSAPP,
       admin_instagram: !!process.env.ADMIN_INSTAGRAM,
       render_instance: process.env.RENDER_INSTANCE_ID || 'local'
     },
@@ -756,7 +532,7 @@ router.post('/crear-preferencia', express.json(), async (req, res) => {
       console.log('🔄 Teléfono sin código país, agregando 54:', telefonoInput);
     }
 
-    const telefonoNormalizado = whatsappBusiness.normalizePhoneNumber(telefonoInput);
+    const telefonoNormalizado = normalizePhoneNumber(telefonoInput);
     if (!telefonoNormalizado) {
       console.error('❌ Formato de teléfono inválido:', datosComprador.telefono);
       return res.status(400).json({
@@ -1004,22 +780,10 @@ router.post('/webhook', async (req, res) => {
 
         if (faltantes.length > 0) {
           console.log(`[${timestamp}] ⚠️ Productos sin stock: ${faltantes.join(', ')}`);
-          // Notificación de productos no disponibles (solo por API si está configurada)
-          const apiStatus = whatsappApiService.getWhatsAppApiStatus();
-          if (apiStatus.configured && process.env.ADMIN_WHATSAPP) {
-            try {
-              const mensaje = `⚠️ *PROBLEMA CON COMPRA*\n\n` +
-                `💳 Pago ID: ${paymentKey}\n` +
-                `💰 Monto: $${paymentInfo.transaction_amount}\n` +
-                `📦 Productos sin stock: ${faltantes.join(', ')}\n\n` +
-                `👤 Cliente: ${customerData.nombre} ${customerData.apellido}\n` +
-                ` Tel: ${customerData.telefono}\n\n` +
-                `⚠️ No se creó el pedido automáticamente. Revisar y contactar al cliente.`;
-
-              await whatsappApiService.sendWhatsAppApiMessage(process.env.ADMIN_WHATSAPP, mensaje, { type: 'stock_alert' });
-            } catch (whatsappError) {
-              console.error(`[${timestamp}] ❌ Error enviando WhatsApp API:`, whatsappError.message);
-            }
+          try {
+            await email.enviarAlertaStock(customerData, faltantes, paymentInfo);
+          } catch (error) {
+            console.error('[correo] No se pudo preparar la alerta de stock:', error.name);
           }
         } else {
           // Crear pedido en la base de datos
@@ -1052,47 +816,12 @@ router.post('/webhook', async (req, res) => {
             );
 
             if (pedidoResult && pedidoResult.rows && pedidoResult.rows.length > 0) {
-              const { id_pedido: idPedidoCompleto, pedido_fecha: fechaPedido } = pedidoResult.rows[0];
-              const numeroDisplay = idPedidoCompleto && idPedidoCompleto.length >= 2 ?
-                idPedidoCompleto.slice(-2) : idPedidoCompleto;
-
-              console.log(`[${timestamp}] ✅ Pedido creado exitosamente: ${idPedidoCompleto} (Display: ${numeroDisplay})`);
-              await whatsappBusiness.actualizarEstadoWhatsApp(paymentKey, false);
-
-              // Enviar notificación de compra por WhatsApp API
-              console.log(`[${timestamp}] 📱 Intentando enviar notificación vía WhatsApp API...`);
-              const apiStatus = whatsappApiService.getWhatsAppApiStatus();
-              console.log(`[${timestamp}] - WhatsApp API configurada: ${apiStatus.configured}`);
-
-              if (apiStatus.configured) {
-                console.log(`[${timestamp}] ✅ WhatsApp API disponible, enviando notificación...`);
-                try {
-                  const notificationResult = await whatsappBusiness.enviarNotificacionCompra(
-                    customerData,
-                    { numeroDisplay, idPedidoCompleto, fechaPago: fechaPedido },
-                    paymentInfo
-                  );
-
-                  console.log(`[${timestamp}] 📨 Resultado notificación:`, {
-                    success: notificationResult.success,
-                    error: notificationResult.error
-                  });
-
-                  // Actualizar estado en base de datos
-                  await whatsappBusiness.actualizarEstadoWhatsApp(paymentKey, Boolean(notificationResult?.cliente_result?.success));
-
-                } catch (whatsappError) {
-                  console.error(`[${timestamp}] ❌ EXCEPCIÓN enviando notificación WhatsApp API:`, whatsappError.message);
-                  console.error(`[${timestamp}] Stack trace:`, whatsappError.stack);
-
-                  // Marcar como fallido en base de datos
-                  await whatsappBusiness.actualizarEstadoWhatsApp(paymentKey, false);
-                }
-              } else {
-                console.warn(`[${timestamp}] ⚠️ WhatsApp API no configurada - missing: ${apiStatus.missing.join(', ')}`);
-
-                // Marcar como no enviado
-                await whatsappBusiness.actualizarEstadoWhatsApp(paymentKey, false);
+              const { id_pedido: idPedidoCompleto } = pedidoResult.rows[0];
+              console.log('✅ Pedido creado exitosamente:', idPedidoCompleto);
+              try {
+                await email.enviarConfirmacionCompra(customerData, idPedidoCompleto, paymentInfo);
+              } catch (error) {
+                console.error('[correo] No se pudo preparar la confirmación:', error.name);
               }
             } else {
               console.error(`[${timestamp}] ⚠️ Pedido no encontrado después de crearlo`);
@@ -1214,160 +943,6 @@ router.get('/numero-pedido/:paymentId', async (req, res) => {
       payment_id: normalizedPaymentId
     });
   }
-});
-
-// ===============================
-// ENDPOINT TEMPORAL: Reintento manual de notificación WhatsApp
-// ===============================
-router.get('/reintento-whatsapp/:paymentId', async (req, res) => {
-  const timestamp = new Date().toISOString();
-  const { paymentId } = req.params;
-  const paymentContext = db.buildPaymentIdContext(paymentId);
-  const normalizedPaymentId = paymentContext.normalized;
-
-  console.log(`[${timestamp}] 🔄 === REINTENTO MANUAL WHATSAPP ===`);
-  console.log(`[${timestamp}] 📱 Payment ID recibido: ${paymentId} (normalizado: ${normalizedPaymentId || 'N/A'})`);
-
-  if (!normalizedPaymentId) {
-    return res.status(400).json({
-      success: false,
-      error: 'paymentId inválido',
-      payment_id: paymentId
-    });
-  }
-
-  try {
-    // Verificar estado de WhatsApp API
-    const estadoWhatsApp = await whatsappBusiness.verificarEstadoWhatsAppApi();
-    console.log(`[${timestamp}] 📊 Estado WhatsApp API: ${JSON.stringify(estadoWhatsApp, null, 2)}`);
-
-    if (!estadoWhatsApp.disponible) {
-      return res.json({
-        success: false,
-        error: `WhatsApp API no disponible: ${estadoWhatsApp.razon}`,
-        estado_whatsapp: estadoWhatsApp
-      });
-    }
-
-    // Buscar la compra en la BD
-    const resultCompra = await db.executeQueryWithRetry(
-      db.pool,
-      `SELECT
-        p.mp_payment_id,
-        p.id_pedido,
-        p.pedido_nombre_cliente,
-        p.pedido_telefono_cliente,
-        p.pedido_monto_total,
-        p.pedido_fecha,
-        p.whatsapp_notificado,
-        p.estado
-      FROM ${db.PRODUCTOS_TABLE} p
-       WHERE p.mp_payment_id = $1 OR p.mp_payment_id = $2`,
-      paymentContext.dbParams,
-      2
-    );
-
-    if (!resultCompra || !resultCompra.rows || resultCompra.rows.length === 0) {
-      return res.json({
-        success: false,
-        error: 'Compra no encontrada',
-        payment_id: normalizedPaymentId
-      });
-    }
-
-    const compra = resultCompra.rows[0];
-    console.log(`[${timestamp}] 📦 Compra encontrada:`, {
-      id_pedido: compra.id_pedido,
-      cliente: compra.pedido_nombre_cliente,
-      whatsapp_notificado: compra.whatsapp_notificado,
-      estado: compra.estado
-    });
-
-    // Preparar datos para envío
-    const customerData = {
-      first_name: compra.pedido_nombre_cliente?.split(' ')[0] || 'Cliente',
-      last_name: compra.pedido_nombre_cliente?.split(' ').slice(1).join(' ') || '',
-      phone: {
-        area_code: compra.pedido_telefono_cliente?.substring(2, 5) || '',
-        number: compra.pedido_telefono_cliente?.substring(5) || ''
-      }
-    };
-
-    const orderData = {
-      numeroDisplay: compra.id_pedido?.slice(-2) || '??',
-      idPedidoCompleto: compra.id_pedido,
-      fechaPago: compra.pedido_fecha
-    };
-
-    const paymentInfo = {
-      transaction_amount: compra.pedido_monto_total || 0,
-      id: normalizedPaymentId,
-      normalized_payment_id: normalizedPaymentId
-    };
-
-    console.log(`[${timestamp}] 📨 Intentando envío WhatsApp...`);
-
-    // Enviar notificación
-    const resultado = await whatsappBusiness.enviarNotificacionCompra(customerData, orderData, paymentInfo);
-
-    console.log(`[${timestamp}] 📡 Resultado envío:`, {
-      success: resultado.success,
-      error: resultado.error
-    });
-
-    // Actualizar estado en BD
-    const estadoAnterior = compra.whatsapp_notificado;
-    const clienteNotificado = Boolean(resultado?.cliente_result?.success);
-    await whatsappBusiness.actualizarEstadoWhatsApp(normalizedPaymentId, clienteNotificado);
-    const estadoNuevo = resultado.success ? 'True' : 'False';
-
-    console.log(`[${timestamp}] 💾 Estado actualizado: ${estadoAnterior} → ${estadoNuevo}`);
-
-    res.json({
-      success: true,
-      reintento_exitoso: resultado.success,
-      payment_id: normalizedPaymentId,
-      id_pedido: compra.id_pedido,
-      cliente: compra.pedido_nombre_cliente,
-      estado_anterior: estadoAnterior,
-      estado_nuevo: estadoNuevo,
-      resultado_envio: resultado,
-      timestamp: timestamp
-    });
-
-  } catch (error) {
-    console.error(`[${timestamp}] ❌ Error en reintento WhatsApp:`, error.message);
-    res.status(500).json({
-      success: false,
-      error: 'Error interno en reintento',
-      message: error.message,
-      payment_id: normalizedPaymentId || paymentId,
-      timestamp: timestamp
-    });
-  }
-});
-
-// ===============================
-// ENDPOINT DEPRECADO: /whatsapp-force-restart (YA NO USADO - API CLOUD)
-// ===============================
-router.post('/whatsapp-force-restart', async (req, res) => {
-  const timestamp = new Date().toISOString();
-
-  console.log(`[${timestamp}] ⚠️ Endpoint deprecado: /whatsapp-force-restart llamado`);
-
-  res.status(410).json({
-    success: false,
-    error: 'Endpoint deprecado',
-    message: 'La conexión vía QR ha sido eliminada. Ahora se usa WhatsApp Cloud API.',
-    migration_info: {
-      old_system: 'whatsapp-web.js con código QR',
-      new_system: 'WhatsApp Cloud API (graph.facebook.com)',
-      no_action_needed: 'La API no requiere escaneo de QR ni reinicializaciones'
-    },
-    endpoint_removed: 'POST /whatsapp-force-restart',
-    check_status: 'GET /whatsapp-status para ver estado de la API',
-    timestamp: timestamp
-  });
 });
 
 module.exports = router;
