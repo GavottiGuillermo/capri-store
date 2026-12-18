@@ -818,11 +818,14 @@ router.post('/webhook', async (req, res) => {
             if (pedidoResult && pedidoResult.rows && pedidoResult.rows.length > 0) {
               const { id_pedido: idPedidoCompleto } = pedidoResult.rows[0];
               console.log('✅ Pedido creado exitosamente:', idPedidoCompleto);
-              try {
-                await email.enviarConfirmacionCompra(customerData, idPedidoCompleto, paymentInfo);
-              } catch (error) {
-                console.error('[correo] No se pudo preparar la confirmación:', error.name);
-              }
+              await Promise.all([
+                email.enviarConfirmacionCompra(customerData, idPedidoCompleto, paymentInfo).catch(error => {
+                  console.error('[correo] No se pudo preparar la confirmación:', error.name);
+                }),
+                email.enviarAvisoCompraAdmin(customerData, idPedidoCompleto, paymentInfo).catch(error => {
+                  console.error('[correo] No se pudo preparar el aviso al administrador:', error.name);
+                })
+              ]);
             } else {
               console.error(`[${timestamp}] ⚠️ Pedido no encontrado después de crearlo`);
             }

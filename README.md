@@ -50,7 +50,7 @@ RESEND_FROM_EMAIL="Capri Store <pedidos@tu-dominio-verificado.com>"
 ADMIN_EMAIL=contacto@tu-dominio.com
 ~~~
 
-Capri envía la confirmación al correo que el cliente ingresó en el checkout, después de registrar el pedido. Si hay un pago aprobado con artículos sin stock, envía un aviso a ADMIN_EMAIL, que también recibe las respuestas a los correos. Los errores transitorios se reintentan una vez y los fallos se registran en los logs del backend.
+Después de registrar el pedido, Capri envía la confirmación al comprador y un aviso de compra a `ADMIN_EMAIL`. Ese buzón también recibe las respuestas de los compradores y las alertas por pagos aprobados con artículos sin stock. Los errores transitorios se reintentan una vez y los fallos se registran en los logs del backend.
 
 CONSULTAS_WHATSAPP controla el enlace público de WhatsApp. Puede quedar vacío si se retira ese canal de contacto, siempre que ADMIN_INSTAGRAM siga configurado.
 

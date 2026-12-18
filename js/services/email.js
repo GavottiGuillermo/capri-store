@@ -14,7 +14,7 @@ function validRecipient(email) {
   return /^cliente\d*@mp\.com\.ar$/i.test(address) ? null : address;
 }
 
-async function sendEmail({ to, subject, text, paymentId, type }) {
+async function sendEmail({ to, subject, text, paymentId, type, replyTo }) {
   const { configured, missing } = getEmailStatus();
   if (!configured || !to) {
     console.warn(`[correo] ${type} ${paymentId} omitido: ${configured ? 'destinatario no disponible' : `faltan ${missing.join(', ')}`}`);
@@ -26,7 +26,7 @@ async function sendEmail({ to, subject, text, paymentId, type }) {
     to: [to],
     subject,
     text,
-    reply_to: validRecipient(process.env.ADMIN_EMAIL) || undefined
+    reply_to: replyTo || undefined
   });
 
   let failure;
@@ -60,18 +60,22 @@ async function sendEmail({ to, subject, text, paymentId, type }) {
   console.error(`[correo] ${type} ${paymentId} falló: ${failure}`);
 }
 
-async function enviarConfirmacionCompra(customer, orderId, payment) {
-  const to = validRecipient(customer.email) || validRecipient(payment.payer?.email);
-  const nombre = customer.nombre || payment.payer?.first_name || 'Cliente';
+function lineasDeProductos(payment) {
   const productos = (payment.additional_info?.items || []).map(item =>
     `- ${item.quantity || 1} × ${item.title || 'Artículo'}`
   );
+  return productos.length ? ['', 'Productos:', ...productos] : [];
+}
+
+async function enviarConfirmacionCompra(customer, orderId, payment) {
+  const to = validRecipient(customer.email) || validRecipient(payment.payer?.email);
+  const nombre = customer.nombre || payment.payer?.first_name || 'Cliente';
   const text = [
     `Hola, ${nombre}.`,
     '',
     `Recibimos tu pago por el pedido ${orderId}.`,
     `Total pagado: ${currency.format(payment.transaction_amount)}`,
-    ...(productos.length ? ['', 'Productos:', ...productos] : []),
+    ...lineasDeProductos(payment),
     '',
     'Te contactaremos para coordinar la entrega.',
     `Gracias por comprar en ${BUSINESS_NAME}.`
@@ -82,7 +86,29 @@ async function enviarConfirmacionCompra(customer, orderId, payment) {
     subject: `Confirmación de pedido ${orderId} | ${BUSINESS_NAME}`,
     text,
     paymentId: payment.normalized_payment_id,
-    type: 'confirmacion'
+    type: 'confirmacion',
+    replyTo: validRecipient(process.env.ADMIN_EMAIL)
+  });
+}
+
+async function enviarAvisoCompraAdmin(customer, orderId, payment) {
+  const nombre = [customer.nombre || payment.payer?.first_name, customer.apellido || payment.payer?.last_name]
+    .filter(Boolean).join(' ') || 'Cliente web';
+  const text = [
+    `Se registró el pedido ${orderId} con pago aprobado.`,
+    `Cliente: ${nombre}`,
+    `Total pagado: ${currency.format(payment.transaction_amount)}`,
+    ...lineasDeProductos(payment),
+    '',
+    'Podés consultar los datos del pedido en la pestaña Pedidos Web del panel de Capri.'
+  ].join('\n');
+
+  await sendEmail({
+    to: validRecipient(process.env.ADMIN_EMAIL),
+    subject: `Nuevo pedido ${orderId} | ${BUSINESS_NAME}`,
+    text,
+    paymentId: payment.normalized_payment_id,
+    type: 'aviso-admin'
   });
 }
 
@@ -104,8 +130,9 @@ async function enviarAlertaStock(customer, faltantes, payment) {
     subject: `Pago con artículos sin stock | ${BUSINESS_NAME}`,
     text,
     paymentId,
-    type: 'alerta-stock'
+    type: 'alerta-stock',
+    replyTo: validRecipient(process.env.ADMIN_EMAIL)
   });
 }
 
-module.exports = { BUSINESS_NAME, getEmailStatus, enviarConfirmacionCompra, enviarAlertaStock };
+module.exports = { BUSINESS_NAME, getEmailStatus, enviarConfirmacionCompra, enviarAvisoCompraAdmin, enviarAlertaStock };

@@ -69,7 +69,7 @@
 | TC05 | Pago rechazado | Repetir flujo con tarjeta rechazada. | Tarjeta con rechazo | Redirección a `/failure.html`, mensaje instructivo mostrado, sin notificación. |
 | TC06 | Pago pendiente | Usar medio que genere estado pendiente. | Ticket test | Redirección a `/pending.html`, se muestra instrucción de espera. |
 | TC07 | Contacto WhatsApp | Desde `index.html`, click en botón WhatsApp. | Número `.env` | Se abre WhatsApp Web/app con mensaje prellenado correcto. |
-| TC08 | Confirmación por correo | Revisar el buzón del comprador tras el pago y reenviar el mismo webhook de prueba. | Pedido TC04 | Un correo con número de pedido, artículos y total. |
+| TC08 | Confirmación y aviso por correo | Revisar los buzones del comprador y de administración tras el pago y reenviar el mismo webhook de prueba. | Pedido TC04 | Un correo por destinatario con número de pedido, artículos y total. |
 | TC09 | Integración PostgreSQL | Crear compra y validar registro en DB. | Pedido TC04 | Registro insertado con estado correcto. |
 
 ## 10. Matriz de Navegadores/Dispositivos
