@@ -2,7 +2,8 @@ name: 🔄 Keep Capri Store Alive
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    # Evitar el inicio de cada hora, cuando GitHub Actions recibe más carga.
+    - cron: '2-57/5 * * * *'
   
   # Permitir ejecución manual desde GitHub
   workflow_dispatch:
@@ -14,4 +15,11 @@ jobs:
     
     steps:
       - name: Verificar que el backend responda
-        run: curl --fail --silent --show-error --max-time 90 https://capri-store.onrender.com/ping
+        shell: bash
+        run: |
+          response=$(curl --fail --silent --show-error \
+            --connect-timeout 10 --max-time 75 \
+            --retry 2 --retry-connrefused --retry-max-time 120 \
+            --write-out '%{stderr}HTTP %{http_code} en %{time_total}s\n' \
+            https://capri-store.onrender.com/ping)
+          jq -e '.status == "OK" and (.uptime | type == "number")' <<< "$response"
